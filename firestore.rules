@@ -1,0 +1,48 @@
+rules_version = '2';
+// Règles de sécurité Firestore du site Travel Planner.
+// À coller dans la console Firebase › Firestore Database › Règles, puis « Publier ».
+// Gardez la liste des emails admin identique à CONFIG.adminEmails dans app.js.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function isAdmin() {
+      return signedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email in ['opleynet@gmail.com'];
+    }
+    function isOwner(data) { return signedIn() && data.user_id == request.auth.uid; }
+    function onlyChanges(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
+
+    // Profils clients : chacun lit et modifie le sien, l'admin lit tout.
+    match /travel_profiles/{uid} {
+      allow read: if isAdmin() || (signedIn() && request.auth.uid == uid);
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['email', 'full_name', 'phone', 'created_at']);
+    }
+
+    // Demandes de devis : le client crée et lit les siennes ; l'admin gère tout.
+    match /travel_quote_requests/{id} {
+      allow read: if isAdmin() || isOwner(resource.data);
+      allow create: if isOwner(request.resource.data)
+        && request.resource.data.status == 'nouvelle'
+        && request.resource.data.country is string
+        && request.resource.data.days is int;
+      // Le client peut seulement accepter ou refuser une proposition reçue.
+      allow update: if isAdmin() || (isOwner(resource.data)
+        && resource.data.status in ['proposee', 'acceptee', 'refusee']
+        && request.resource.data.status in ['acceptee', 'refusee']
+        && onlyChanges(['status', 'updated_at']));
+    }
+
+    // Propositions : créées par l'admin, lues par le client concerné.
+    match /travel_proposals/{id} {
+      allow read: if isAdmin() || isOwner(resource.data);
+      allow create: if isAdmin();
+      allow update: if isAdmin() || (isOwner(resource.data)
+        && resource.data.get('client_response', null) == null
+        && request.resource.data.client_response in ['acceptee', 'refusee']
+        && onlyChanges(['client_response', 'client_comment']));
+    }
+  }
+}
