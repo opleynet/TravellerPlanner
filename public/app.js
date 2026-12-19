@@ -164,7 +164,7 @@ async function route() {
     await (async () => { switch (path) {
       case '': return viewHome();
       case 'connexion': return viewAuth();
-      case 'demande': return requireAuth() && viewRequestForm();
+      case 'demande': return requireAuth() && viewRequestForm(decodeURIComponent(id || ''));
       case 'espace': return requireAuth() && (id ? viewMyRequest(id) : viewMySpace());
       case 'admin': return requireAdmin() && (id ? viewAdminRequest(id) : viewAdmin());
       default: return viewHome();
@@ -190,62 +190,108 @@ function requireAdmin() {
 window.addEventListener('hashchange', route);
 
 // ───────────── Accueil ─────────────
+// Photos Unsplash (licence Unsplash : usage libre, crédit apprécié).
+const IMG = (id, w = 1600) => `https://images.unsplash.com/photo-${id}?auto=format&fit=crop&w=${w}&q=70`;
+const PHOTOS = {
+  hero: '1507525428034-b723cf961d3e',     // plage au coucher du soleil
+  japon: '1526481280693-3bfa7568e0f3',    // pagode Chureito et mont Fuji
+  usa: '1494783367193-149034c05e8f',      // route vers les montagnes, Ouest américain
+  mer: '1535262412227-85541e910204',      // lagon et îles
+  fuji: '1578637387939-43c525550085',
+  nyc: '1496588152823-86ff7695e68f',
+  palm: '1603477849227-705c424d1d80',
+};
+const DESTINATIONS = [
+  { key: 'japon', country: 'Japon', kicker: 'Asie', title: 'Japon', text: 'Temples de Kyoto, néons de Tokyo, onsen et sentiers du Kumano Kodo.', tags: ['Villes', 'Culture', 'Trail'] },
+  { key: 'usa', country: 'États-Unis', kicker: 'Amérique du Nord', title: 'États-Unis', text: 'Road trip dans l’Ouest, parcs nationaux, New York et la côte californienne.', tags: ['Road trip', 'Nature', 'Villes'] },
+  { key: 'mer', country: '', kicker: 'Îles & océans', title: 'Mer & îles', text: 'Lagons, plages sauvages et snorkeling : Polynésie, Grèce, Maldives, Açores…', tags: ['Plage', 'Détente', 'Nature'] },
+];
+
 function viewHome() {
   const { base, perDay, baseDays } = CONFIG.pricing;
   app.innerHTML = `
-  <section class="hero">
-    <div>
-      <h1>Votre voyage, pensé pour vous, jour après jour.</h1>
-      <p class="lead">Dites-moi où vous rêvez d'aller, votre rythme, votre budget et vos envies : villes, campagne, trail… Je vous prépare un itinéraire sur mesure, prêt à partir.</p>
-      <div class="row" style="margin-top:24px">
-        <a class="btn" href="#/demande">Demander mon devis gratuit</a>
-        <a class="btn ghost" href="#comment">Comment ça marche</a>
+  <section class="hero-photo bleed" style="background-image:linear-gradient(180deg,rgba(8,30,40,.15) 0%,rgba(8,30,40,.55) 70%,rgba(8,30,40,.75) 100%),url('${IMG(PHOTOS.hero, 2000)}')">
+    <div class="hero-inner">
+      <span class="eyebrow">Travel planner indépendant</span>
+      <h1>Du Japon à l’Ouest américain, jusqu’au bout de la mer.</h1>
+      <p class="lead">Vous rêvez, je planifie. Un itinéraire jour par jour, pensé selon vos envies, votre rythme et votre budget.</p>
+      <div class="row" style="margin-top:28px">
+        <a class="btn sun" href="#/demande">Demander mon devis gratuit</a>
+        <a class="btn glass" href="#destinations">Voir les destinations</a>
+      </div>
+      <div class="hero-stats">
+        <div><b>72 h</b><span>pour recevoir votre planning</span></div>
+        <div><b>100 %</b><span>sur mesure</span></div>
+        <div><b>0 €</b><span>pour le devis</span></div>
       </div>
     </div>
-    <div class="hero-art" aria-hidden="true">
-      <div class="hero-badge"><strong>Itinéraire sur mesure</strong>Réponse sous 72 h</div>
+  </section>
+
+  <section class="section" id="destinations">
+    <span class="eyebrow dark">Inspirations</span>
+    <h2>Trois horizons que j’adore préparer</h2>
+    <div class="dest-grid">
+      ${DESTINATIONS.map(d => `
+      <a class="dest-card" href="#/demande/${encodeURIComponent(d.country)}" style="background-image:linear-gradient(180deg,rgba(0,0,0,0) 35%,rgba(5,20,30,.85) 100%),url('${IMG(PHOTOS[d.key], 900)}')">
+        <span class="dest-kicker">${d.kicker}</span>
+        <h3>${d.title}</h3>
+        <p>${d.text}</p>
+        <div class="chips">${d.tags.map(t => `<span class="chip light">${t}</span>`).join('')}</div>
+        <span class="dest-cta">Planifier ce voyage →</span>
+      </a>`).join('')}
     </div>
   </section>
 
   <section class="section" id="comment">
-    <h2>Comment ça marche</h2>
-    <div class="grid cols-3" style="margin-top:20px">
-      <div class="card"><div class="step-num">1</div><h3>Vous décrivez votre voyage</h3><p class="muted">Pays, durée, budget, type d'hébergement et style de voyage. Ça prend 3 minutes.</p></div>
-      <div class="card"><div class="step-num">2</div><h3>Je prépare votre planning</h3><p class="muted">Un itinéraire jour par jour : étapes, hébergements conseillés, activités et estimation du budget.</p></div>
-      <div class="card"><div class="step-num">3</div><h3>Vous validez et partez</h3><p class="muted">Vous acceptez la proposition depuis votre espace, ou demandez des ajustements.</p></div>
+    <span class="eyebrow dark">Comment ça marche</span>
+    <h2>Votre voyage en trois étapes</h2>
+    <div class="steps">
+      <div class="step"><div class="step-num">01</div><h3>Vous racontez</h3><p class="muted">Pays, durée, budget, hébergement, style : villes, campagne, trail, plage… En 3 minutes.</p></div>
+      <div class="step"><div class="step-num">02</div><h3>Je dessine</h3><p class="muted">Un itinéraire jour par jour : étapes, hébergements conseillés, activités, transports et budget estimé.</p></div>
+      <div class="step"><div class="step-num">03</div><h3>Vous partez</h3><p class="muted">Vous validez depuis votre espace, je peaufine, et il ne reste plus qu’à boucler la valise.</p></div>
     </div>
   </section>
 
+  <section class="mosaic bleed" aria-hidden="true">
+    <div style="background-image:url('${IMG(PHOTOS.fuji, 900)}')"><span>Mont Fuji</span></div>
+    <div style="background-image:url('${IMG(PHOTOS.nyc, 900)}')"><span>New York</span></div>
+    <div style="background-image:url('${IMG(PHOTOS.palm, 900)}')"><span>Lagons</span></div>
+  </section>
+
   <section class="section">
-    <h2>Tous les styles de voyage</h2>
+    <span class="eyebrow dark">Tous les styles</span>
+    <h2>Le voyage qui vous ressemble</h2>
     <div class="chips" style="margin-top:16px">${STYLES.map(([, l]) => `<span class="chip">${l}</span>`).join('')}</div>
   </section>
 
   <section class="section">
-    <h2>Tarifs</h2>
+    <span class="eyebrow dark">Tarifs</span>
+    <h2>Simple et transparent</h2>
     <div class="grid cols-2" style="margin-top:20px">
-      <div class="card">
+      <div class="card price-card">
         <h3>Itinéraire sur mesure</h3>
         <div class="price">à partir de ${eur(base)}</div>
-        <p class="muted">Pour un voyage jusqu'à ${baseDays} jours, puis ${eur(perDay)} par jour supplémentaire. Le devis est gratuit et sans engagement : vous ne payez que si la proposition vous convient.</p>
+        <p class="muted">Pour un voyage jusqu'à ${baseDays} jours, puis ${eur(perDay)} par jour supplémentaire. Le devis est gratuit et sans engagement. Un acompte de ${Math.round(CONFIG.deposit.rate * 100)} % confirme la commande.</p>
       </div>
       <div class="card">
         <h3>Ce qui est inclus</h3>
-        <ul class="muted" style="margin:0;padding-left:18px">
+        <ul class="checks">
           <li>Planning jour par jour détaillé</li>
           <li>Sélection d'hébergements selon votre budget</li>
           <li>Activités, randonnées, adresses et transports</li>
           <li>Estimation du coût total du voyage</li>
-          <li>Une révision incluse après votre retour</li>
+          <li>Ajustements après votre retour</li>
         </ul>
       </div>
     </div>
   </section>
 
-  <section class="section card" style="text-align:center">
-    <h2>Prêt à partir ?</h2>
-    <p class="muted">Créez votre compte en un clic avec Google ou par email.</p>
-    <a class="btn" href="#/demande">Commencer ma demande</a>
+  <section class="cta-band bleed" style="background-image:linear-gradient(90deg,rgba(8,30,40,.85),rgba(8,30,40,.35)),url('${IMG(PHOTOS.mer, 2000)}')">
+    <div class="hero-inner">
+      <h2>Prêt à larguer les amarres ?</h2>
+      <p>Créez votre compte en un clic avec Google ou par email, et décrivez votre voyage.</p>
+      <a class="btn sun" href="#/demande">Commencer ma demande</a>
+    </div>
   </section>`;
 }
 
@@ -257,7 +303,10 @@ function viewAuth(message) {
   let mode = 'login';
   const render = () => {
     app.innerHTML = `
-    <div class="auth-wrap">
+    <div class="auth-split">
+      <div class="auth-photo" style="background-image:linear-gradient(180deg,rgba(8,30,40,.1),rgba(8,30,40,.7)),url('${IMG(PHOTOS.fuji, 1000)}')">
+        <div><span class="eyebrow">Votre prochain voyage</span><p>« Le monde est un livre, et ceux qui ne voyagent pas n’en lisent qu’une page. »</p></div>
+      </div>
       <div class="card">
         <h2>${mode === 'login' ? 'Connexion' : mode === 'signup' ? 'Créer un compte' : 'Mot de passe oublié'}</h2>
         ${message ? `<p class="notice">${esc(message)}</p>` : ''}
@@ -333,13 +382,13 @@ function authError(err) {
 }
 
 // ───────────── Formulaire de demande ─────────────
-function viewRequestForm() {
+function viewRequestForm(prefillCountry = '') {
   app.innerHTML = `
   <h1>Demander un devis</h1>
   <p class="muted">Plus vous êtes précis, plus la proposition sera adaptée. Gratuit et sans engagement.</p>
   <form id="req" class="card stack" style="margin-top:20px">
     <div class="form-2">
-      <div class="field"><label for="country">Pays de destination *</label><input id="country" type="text" required placeholder="ex. Japon, Islande, Pérou"></div>
+      <div class="field"><label for="country">Pays de destination *</label><input id="country" type="text" required placeholder="ex. Japon, Islande, Pérou" value="${esc(prefillCountry)}"></div>
       <div class="field"><label for="regions">Villes ou régions souhaitées</label><input id="regions" type="text" placeholder="ex. Kyoto, Alpes japonaises (optionnel)"></div>
     </div>
 
