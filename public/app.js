@@ -23,6 +23,12 @@ const CONFIG = {
   adminEmails: ['opleynet@gmail.com'],
   // Tarifs affichés sur la page d'accueil (modifiables)
   pricing: { base: 190, perDay: 20, baseDays: 7 },
+  // Acompte demandé quand le client accepte une proposition.
+  // on: 'fee' = sur le tarif du planning, 'trip' = sur le coût estimé du voyage.
+  deposit: { rate: 0.15, on: 'fee' },
+  // Paiement en ligne de l'acompte via Stripe (voir README). Tant que c'est false,
+  // l'acompte reste « en attente » et vous le marquez reçu à la main dans l'admin.
+  onlinePayment: false,
 };
 
 const fbApp = initializeApp(CONFIG.firebase);
@@ -54,6 +60,29 @@ const HOTELS = [
   ['location', 'Location (appartement, maison)'], ['insolite', 'Insolite (lodge, cabane…)'],
 ];
 const PACES = [['tranquille', 'Tranquille'], ['equilibre', 'Équilibré'], ['intense', 'Intense']];
+const DEPOSIT = { en_attente: 'Acompte en attente', paye: 'Acompte payé' };
+const depositFor = (fee, tripCost) => {
+  const base = CONFIG.deposit.on === 'trip' ? tripCost : fee;
+  return base ? Math.round(Number(base) * CONFIG.deposit.rate * 100) / 100 : 0;
+};
+const eur2 = n => (n == null || n === '' ? '—' : new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR' }).format(n));
+const depositBadge = p => (p.deposit_status ? `<span class="status s-dep-${esc(p.deposit_status)}">${esc(DEPOSIT[p.deposit_status] || p.deposit_status)}</span>` : '');
+
+// Ouvre le paiement Stripe de l'acompte (si le paiement en ligne est activé).
+async function payDeposit(proposalId) {
+  if (!CONFIG.onlinePayment) return false;
+  const token = await auth.currentUser.getIdToken();
+  const res = await fetch('/api/checkout', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token },
+    body: JSON.stringify({ proposal_id: proposalId }),
+  });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok || !out.url) throw new Error(out.error || 'Le paiement est indisponible pour le moment.');
+  location.href = out.url;
+  return true;
+}
+
 const STATUS = {
   nouvelle: 'Nouvelle', en_cours: 'En cours', proposee: 'Proposition envoyée',
   acceptee: 'Acceptée', refusee: 'Refusée', archivee: 'Archivée',
@@ -429,18 +458,27 @@ function renderItinerary(days) {
 
 function renderProposal(p, { forClient }) {
   const canRespond = forClient && !p.client_response;
+  const dep = p.deposit_amount || 0;
+  const depositLine = dep ? `<div style="margin-left:24px"><span class="muted">Acompte (${Math.round((p.deposit_rate ?? CONFIG.deposit.rate) * 100)} %)</span><div class="money">${eur2(dep)}</div></div>` : '';
   return `<div class="proposal" data-pid="${p.id}">
     <div class="row"><h3 style="margin:0">${esc(p.title)}</h3><span class="spacer"></span><span class="muted">${fdate(p.created_at)}</span></div>
     <div class="row" style="margin:10px 0">
       <div><span class="muted">Tarif du planning</span><div class="money">${eur(p.fee)}</div></div>
       <div style="margin-left:24px"><span class="muted">Coût estimé du voyage</span><div class="money">${eur(p.estimated_trip_cost)}</div></div>
+      ${depositLine}
     </div>
     ${p.message ? `<pre class="notes">${esc(p.message)}</pre>` : ''}
     <div style="margin-top:16px">${renderItinerary(p.itinerary)}</div>
-    ${p.client_response ? `<p>Réponse du client : ${statusBadge(p.client_response)} ${p.client_comment ? `<br><span class="muted">« ${esc(p.client_comment)} »</span>` : ''}</p>` : ''}
+    ${p.client_response ? `<p>Réponse du client : ${statusBadge(p.client_response)} ${depositBadge(p)} ${p.client_comment ? `<br><span class="muted">« ${esc(p.client_comment)} »</span>` : ''}</p>` : ''}
+    ${p.deposit_status === 'paye' && p.deposit_paid_at ? `<p class="muted">Acompte reçu le ${fdate(p.deposit_paid_at)}${p.deposit_method ? ` (${esc(p.deposit_method === 'stripe' ? 'paiement en ligne' : p.deposit_method)})` : ''}.</p>` : ''}
+    ${forClient && p.deposit_status === 'en_attente' ? `<div class="notice">${CONFIG.onlinePayment
+      ? `Pour confirmer votre voyage, réglez l'acompte de <b>${eur2(dep)}</b>. <button class="btn small" data-pay style="margin-left:8px">Payer l'acompte</button>`
+      : `Merci ! Je vous contacte très vite pour le règlement de l'acompte de <b>${eur2(dep)}</b>, qui confirme votre voyage.`}</div>` : ''}
+    ${!forClient && p.deposit_status === 'en_attente' ? `<button type="button" class="btn light small" data-mark-paid>Marquer l'acompte comme reçu</button>` : ''}
     ${canRespond ? `<div class="card" style="background:#faf6ef;box-shadow:none">
       <label for="cm-${p.id}">Un commentaire ou une modification souhaitée ?</label>
       <textarea id="cm-${p.id}" style="min-height:70px"></textarea>
+      ${dep ? `<p class="hint">En acceptant, un acompte de ${eur2(dep)} vous sera demandé pour confirmer le voyage.</p>` : ''}
       <div class="row" style="margin-top:12px"><button class="btn" data-respond="acceptee">J'accepte cette proposition</button><button class="btn danger" data-respond="refusee">Je refuse</button></div>
     </div>` : ''}
   </div>`;
@@ -467,14 +505,23 @@ async function viewMyRequest(id) {
     const response = btn.dataset.respond;
     if (response === 'refusee' && !confirm('Refuser cette proposition ?')) return;
     btn.disabled = true;
+    const prop = r.proposals.find(p => p.id === box.dataset.pid);
+    const needsDeposit = response === 'acceptee' && prop?.deposit_amount > 0;
     try {
       const batch = writeBatch(fs);
-      batch.update(doc(fs, T.proposals, box.dataset.pid), { client_response: response, client_comment: box.querySelector('textarea').value.trim() || null });
+      const upd = { client_response: response, client_comment: box.querySelector('textarea').value.trim() || null };
+      if (needsDeposit) upd.deposit_status = 'en_attente';
+      batch.update(doc(fs, T.proposals, box.dataset.pid), upd);
       batch.update(doc(fs, T.requests, id), { status: response, updated_at: now() });
       await batch.commit();
     } catch (err) { btn.disabled = false; return fail(err); }
     toast(response === 'acceptee' ? 'Merci ! Proposition acceptée.' : 'Réponse enregistrée.');
+    if (needsDeposit) { try { if (await payDeposit(box.dataset.pid)) return; } catch (err) { fail(err); } }
     viewMyRequest(id);
+  }));
+  app.querySelectorAll('[data-pay]').forEach(btn => btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    try { await payDeposit(btn.closest('.proposal').dataset.pid); } catch (err) { fail(err); btn.disabled = false; }
   }));
 }
 
@@ -490,7 +537,10 @@ async function viewAdmin() {
   const props = rows(propSnap);
   const data = rows(reqSnap).map(r => withClient({ ...r, proposals: props.filter(p => p.request_id === r.id) }));
   const count = s => data.filter(r => r.status === s).length;
-  const revenue = data.flatMap(r => r.proposals).filter(p => p.client_response === 'acceptee').reduce((s, p) => s + Number(p.fee || 0), 0);
+  const allProps = data.flatMap(r => r.proposals);
+  const revenue = allProps.filter(p => p.client_response === 'acceptee').reduce((s, p) => s + Number(p.fee || 0), 0);
+  const depositsPaid = allProps.filter(p => p.deposit_status === 'paye').reduce((s, p) => s + Number(p.deposit_amount || 0), 0);
+  const depositsWaiting = allProps.filter(p => p.deposit_status === 'en_attente').length;
   const filters = { actives: 'À traiter', tout: 'Toutes', ...STATUS };
   const shown = data.filter(r => adminFilter === 'tout' ? true : adminFilter === 'actives' ? ['nouvelle', 'en_cours'].includes(r.status) : r.status === adminFilter);
 
@@ -502,10 +552,12 @@ async function viewAdmin() {
     <div class="kpi"><b>${count('proposee')}</b><span>En attente du client</span></div>
     <div class="kpi"><b>${count('acceptee')}</b><span>Acceptées</span></div>
     <div class="kpi"><b>${eur(revenue)}</b><span>Chiffre d'affaires accepté</span></div>
+    <div class="kpi"><b>${eur2(depositsPaid)}</b><span>Acomptes encaissés</span></div>
+    <div class="kpi"><b>${depositsWaiting}</b><span>Acomptes en attente</span></div>
   </div>
   <div class="tabs">${Object.entries(filters).map(([k, l]) => `<button data-f="${k}" class="${adminFilter === k ? 'active' : ''}">${l}</button>`).join('')}</div>
   ${shown.length ? `<div class="table-wrap"><table class="admin">
-    <thead><tr><th>Reçue le</th><th>Client</th><th>Destination</th><th>Durée</th><th>Budget</th><th>Style</th><th>Statut</th></tr></thead>
+    <thead><tr><th>Reçue le</th><th>Client</th><th>Destination</th><th>Durée</th><th>Budget</th><th>Style</th><th>Statut</th><th>Acompte</th></tr></thead>
     <tbody>${shown.map(r => `<tr class="clickable" data-id="${r.id}">
       <td>${fdate(r.created_at)}</td>
       <td>${esc(r.profiles?.full_name || '—')}<br><span class="muted">${esc(r.profiles?.email || '')}</span></td>
@@ -513,7 +565,8 @@ async function viewAdmin() {
       <td>${r.days} j · ${r.adults + r.children} pers.</td>
       <td>${eur(r.budget)}</td>
       <td>${r.styles.map(s => esc(label(STYLES, s))).join(', ')}</td>
-      <td>${statusBadge(r.status)}</td></tr>`).join('')}</tbody></table></div>`
+      <td>${statusBadge(r.status)}</td>
+      <td>${r.proposals.map(depositBadge).filter(Boolean).join(' ') || '—'}</td></tr>`).join('')}</tbody></table></div>`
     : `<div class="card empty">Aucune demande dans cette catégorie.</div>`}`;
   app.querySelectorAll('[data-f]').forEach(b => b.addEventListener('click', () => { adminFilter = b.dataset.f; viewAdmin(); }));
   app.querySelectorAll('tr[data-id]').forEach(tr => tr.addEventListener('click', () => go('#/admin/' + tr.dataset.id)));
@@ -558,6 +611,7 @@ async function viewAdminRequest(id) {
         <div class="field"><label for="p-fee">Tarif du planning (€)</label><input id="p-fee" type="number" min="0" step="5" value="${suggestedFee(r.days)}"><div class="hint">Suggéré : ${eur(suggestedFee(r.days))}${r.budget ? ` · 10 % du budget = ${eur(r.budget * 0.1)}` : ''}</div></div>
         <div class="field"><label for="p-cost">Coût estimé du voyage (€)</label><input id="p-cost" type="number" min="0" step="50" value="${r.budget ?? ''}"></div>
       </div>
+      <p class="hint" id="p-deposit"></p>
       <div class="field"><label for="p-msg">Message au client</label><textarea id="p-msg" placeholder="Bonjour, voici ma proposition…"></textarea></div>
       <h3>Itinéraire jour par jour</h3>
       <div id="days"></div>
@@ -568,6 +622,16 @@ async function viewAdminRequest(id) {
       <div class="row" style="margin-top:24px"><span class="spacer"></span><button class="btn" type="submit">Envoyer au client</button></div>
     </form>
   </div>`;
+
+  app.querySelectorAll('[data-mark-paid]').forEach(btn => btn.addEventListener('click', async () => {
+    if (!confirm("Confirmer que l'acompte a bien été reçu ?")) return;
+    btn.disabled = true;
+    try {
+      await updateDoc(doc(fs, T.proposals, btn.closest('.proposal').dataset.pid), { deposit_status: 'paye', deposit_paid_at: now(), deposit_method: 'manuel' });
+      toast('Acompte marqué comme reçu');
+      viewAdminRequest(id);
+    } catch (err) { fail(err); btn.disabled = false; }
+  }));
 
   document.getElementById('status').addEventListener('change', async e => {
     try { await updateDoc(doc(fs, T.requests, id), { status: e.target.value, updated_at: now() }); }
@@ -611,6 +675,12 @@ async function viewAdminRequest(id) {
     cost: form.querySelector('#p-cost').value, msg: form.querySelector('#p-msg').value, days: collectDays(),
   }));
   form.addEventListener('input', saveDraft);
+  const showDeposit = () => {
+    const n = v => (v === '' ? null : Number(v));
+    const dep = depositFor(n(form.querySelector('#p-fee').value), n(form.querySelector('#p-cost').value));
+    document.getElementById('p-deposit').textContent = `Acompte demandé au client à l'acceptation : ${eur2(dep)} (${Math.round(CONFIG.deposit.rate * 100)} % ${CONFIG.deposit.on === 'trip' ? 'du coût du voyage' : 'du tarif du planning'}).`;
+  };
+  form.addEventListener('input', showDeposit);
 
   const draft = JSON.parse(localStorage.getItem(draftKey) || 'null');
   if (draft) {
@@ -618,6 +688,7 @@ async function viewAdminRequest(id) {
     form.querySelector('#p-cost').value = draft.cost; form.querySelector('#p-msg').value = draft.msg;
     draft.days.forEach(addDay);
   } else addDay();
+  showDeposit();
 
   document.getElementById('add-day').onclick = () => { addDay(); saveDraft(); };
   document.getElementById('fill-days').onclick = () => { while (daysBox.children.length < r.days) addDay(); saveDraft(); };
@@ -632,6 +703,9 @@ async function viewAdminRequest(id) {
       const batch = writeBatch(fs);
       batch.set(doc(collection(fs, T.proposals)), {
         request_id: id, user_id: r.user_id, created_at: now(), client_response: null, client_comment: null,
+        deposit_rate: CONFIG.deposit.rate, deposit_on: CONFIG.deposit.on,
+        deposit_amount: depositFor(num(form.querySelector('#p-fee').value), num(form.querySelector('#p-cost').value)),
+        deposit_status: null,
         title: form.querySelector('#p-title').value.trim(),
         message: form.querySelector('#p-msg').value.trim() || null,
         fee: num(form.querySelector('#p-fee').value), estimated_trip_cost: num(form.querySelector('#p-cost').value),
@@ -648,6 +722,17 @@ async function viewAdminRequest(id) {
 
 // ───────────── Démarrage ─────────────
 // Le premier appel d'onAuthStateChanged affiche la page.
+// Retour de la page de paiement Stripe (?paiement=ok ou ?paiement=annule).
+{
+  const params = new URLSearchParams(location.search);
+  const pay = params.get('paiement');
+  if (pay) {
+    setTimeout(() => toast(pay === 'ok'
+      ? "Paiement reçu, merci ! La confirmation de l'acompte peut prendre quelques secondes."
+      : "Paiement annulé. Vous pouvez régler l'acompte plus tard depuis votre espace.", pay !== 'ok'), 600);
+    history.replaceState(null, '', location.pathname + location.hash);
+  }
+}
 if (CONFIG.firebase.apiKey === 'A_REMPLIR') {
   app.innerHTML = `<div class="card empty"><h2>Configuration manquante</h2><p>Renseignez la configuration Firebase dans app.js.</p></div>`;
 }

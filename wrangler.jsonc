@@ -1,8 +1,17 @@
 {
   "name": "travel-planner",
+  "main": "src/worker.js",
   "compatibility_date": "2026-12-01",
   "assets": {
     "directory": "./public",
-    "not_found_handling": "single-page-application"
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "vars": {
+    "FIREBASE_PROJECT_ID": "travelplanner-a2c20"
   }
+  // Secrets (jamais dans ce fichier) : npx wrangler secret put STRIPE_SECRET_KEY
+  //                                    npx wrangler secret put STRIPE_WEBHOOK_SECRET
+  //                                    npx wrangler secret put FIREBASE_SERVICE_ACCOUNT
 }

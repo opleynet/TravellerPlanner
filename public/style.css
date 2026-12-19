@@ -188,3 +188,5 @@ pre.notes { white-space: pre-wrap; font: inherit; margin: 0; background: #faf6ef
 .spinner { display: inline-block; width: 18px; height: 18px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .loading { display: flex; justify-content: center; padding: 60px; }
+.s-dep-en_attente { background: #fff1cc; color: var(--warn); }
+.s-dep-paye { background: #dcefe2; color: var(--ok); }

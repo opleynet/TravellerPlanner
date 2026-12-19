@@ -39,10 +39,15 @@ service cloud.firestore {
     match /travel_proposals/{id} {
       allow read: if isAdmin() || isOwner(resource.data);
       allow create: if isAdmin();
+      // Le client répond une seule fois. En acceptant, il peut seulement passer l'acompte
+      // à « en_attente » ; seul l'admin (ou le serveur de paiement) le passe à « paye ».
       allow update: if isAdmin() || (isOwner(resource.data)
         && resource.data.get('client_response', null) == null
         && request.resource.data.client_response in ['acceptee', 'refusee']
-        && onlyChanges(['client_response', 'client_comment']));
+        && onlyChanges(['client_response', 'client_comment', 'deposit_status'])
+        && (request.resource.data.get('deposit_status', null) == resource.data.get('deposit_status', null)
+          || (request.resource.data.client_response == 'acceptee'
+            && request.resource.data.deposit_status == 'en_attente')));
     }
   }
 }
