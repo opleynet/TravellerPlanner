@@ -140,7 +140,11 @@ async function route() {
       case 'admin': return requireAdmin() && (id ? viewAdminRequest(id) : viewAdmin());
       default: return viewHome();
     } })();
-  } catch (e) { fail(e); }
+  } catch (e) {
+    fail(e);
+    const denied = e?.code === 'permission-denied';
+    app.innerHTML = `<div class="card empty"><h2>${denied ? 'Accès refusé par la base de données' : 'Une erreur est survenue'}</h2><p>${denied ? "Les règles Firestore ne sont pas encore publiées ou n'autorisent pas cette action." : esc(e?.message || '')}</p><a class="btn" href="#/">Retour à l'accueil</a></div>`;
+  }
 }
 function requireAuth() {
   if (session) return true;
